@@ -55,7 +55,7 @@
                         <i class="bi bi-search me-1"></i> <strong>Email finder</strong>
                         <span class="text-body-secondary">({{ implode(' + ', array_filter([$hunterConfigured ? 'Hunter' : null, $aiConfigured ? 'web search' : null])) ?: 'off' }}):</span>
                         @if ($hunterConfigured || $aiConfigured)
-                            {{ number_format($stats['qualified_no_email']) }} qualified contacts need an email ·
+                            {{ number_format($stats['needs_email_lookup']) }} contacts need an email ·
                             {{ $lookupsLeftToday }} of {{ config('outreach.lookup_daily_limit') }} lookups left today
                             @if ($hunterRemaining !== null)
                                 · {{ number_format($hunterRemaining) }} Hunter credits left this month
@@ -140,6 +140,8 @@
                     <span class="fw-semibold"><i class="bi bi-envelope-paper me-1 text-primary"></i> Emails for each contact</span>
                     <span class="small text-body-secondary">{{ $sendsLeftToday }} of {{ config('outreach.daily_limit') }} emails left to send today</span>
                 </div>
+                {{-- Reviewing or sending from here comes back to this page of the list. --}}
+                @php($emailsPageUrl = request()->fullUrl().'#emails')
                 <ul class="list-group list-group-flush">
                     @forelse ($emailContacts as $contact)
                         @php($draft = $contact->latestDraft?->status === \App\Models\EmailDraft::STATUS_REJECTED ? null : $contact->latestDraft)
@@ -165,7 +167,7 @@
                                             {{ $draft->statusLabel() }}{{ $draft->sent_at ? ' '.$draft->sent_at->format('d M') : '' }}
                                         </span>
                                         @if ($draft->isEditable())
-                                            <a href="{{ route('drafts.edit', $draft) }}" class="btn btn-sm btn-primary">
+                                            <a href="{{ route('drafts.edit', [$draft, 'return_to' => $emailsPageUrl]) }}" class="btn btn-sm btn-primary">
                                                 <i class="bi bi-send me-1"></i> Review &amp; send
                                             </a>
                                         @endif
@@ -173,6 +175,7 @@
                                     @if ($contact->canWriteEmail())
                                         <form method="POST" action="{{ route('contacts.draft', $contact) }}" data-busy="Writing…">
                                             @csrf
+                                            <input type="hidden" name="return_to" value="{{ $emailsPageUrl }}">
                                             <button type="submit" class="btn btn-sm btn-outline-primary">
                                                 @if ($draft)
                                                     <i class="bi bi-arrow-repeat me-1"></i> Regenerate

@@ -4,6 +4,7 @@ namespace App\Jobs;
 
 use App\Models\Contact;
 use App\Services\ClaudeOutreachAi;
+use App\Services\CompanyWebsiteEmailFinder;
 use App\Services\HunterEmailFinder;
 use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Foundation\Queue\Queueable;
@@ -21,19 +22,21 @@ class FindContactEmail implements ShouldQueue
 
     /**
      * $foundEmail is set when re-checking an email Hunter was still verifying,
-     * so the (paid) Email Finder search is not repeated.
+     * so the (paid) Email Finder search is not repeated. $retry searches again for a
+     * contact that was already looked up (the "Find email" button).
      */
     public function __construct(
         public int $contactId,
         public ?string $foundEmail = null,
         public int $verifyChecks = 0,
+        public bool $retry = false,
     ) {}
 
-    public function handle(HunterEmailFinder $hunter, ClaudeOutreachAi $ai): void
+    public function handle(HunterEmailFinder $hunter, ClaudeOutreachAi $ai, CompanyWebsiteEmailFinder $websites): void
     {
         $contact = Contact::find($this->contactId);
 
-        if (! $contact || $contact->email || $contact->email_checked_at) {
+        if (! $contact || $contact->email || $contact->email_status === 'opted_out' || ($contact->email_checked_at && ! $this->retry)) {
             return;
         }
 
@@ -51,8 +54,8 @@ class FindContactEmail implements ShouldQueue
 
             if (! $found || ! $found['email']) {
                 // Hunter had nothing (or isn't set up): search the public web, unless the person opted out.
-                if (($found['status'] ?? null) !== 'opted_out' && $ai->isConfigured()) {
-                    $this->searchWeb($contact, $ai);
+                if (($found['status'] ?? null) !== 'opted_out' && ($ai->isConfigured() || $contact->website_url)) {
+                    $this->searchWeb($contact, $ai, $websites);
 
                     return;
                 }
@@ -71,7 +74,7 @@ class FindContactEmail implements ShouldQueue
         // Hunter is still verifying: check again later, then give up as "unknown".
         if ($status === null) {
             if ($this->verifyChecks + 1 < self::MAX_VERIFY_CHECKS) {
-                self::dispatch($contact->id, $email, $this->verifyChecks + 1)->delay(now()->addMinutes(2));
+                self::dispatch($contact->id, $email, $this->verifyChecks + 1, $this->retry)->delay(now()->addMinutes(2));
 
                 return;
             }
@@ -91,9 +94,16 @@ class FindContactEmail implements ShouldQueue
         });
     }
 
-    private function searchWeb(Contact $contact, ClaudeOutreachAi $ai): void
+    /**
+     * Like a manual search: find the company's website by its name, read the email
+     * published on it, and only if that fails search the wider web.
+     */
+    private function searchWeb(Contact $contact, ClaudeOutreachAi $ai, CompanyWebsiteEmailFinder $websites): void
     {
-        $found = $ai->findEmail($contact);
+        $contact->website_url ??= $ai->isConfigured() ? $ai->findCompanyWebsite($contact) : null;
+
+        $found = ($contact->website_url ? $websites->find($contact, $contact->website_url) : null)
+            ?? ($ai->isConfigured() ? $ai->findEmail($contact) : null);
 
         if (! $found) {
             $this->record($contact, 'not_found');

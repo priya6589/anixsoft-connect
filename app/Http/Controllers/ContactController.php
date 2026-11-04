@@ -18,9 +18,13 @@ class ContactController extends Controller
         $category = $this->filter($request, 'category', [...array_keys(Contact::CATEGORIES), 'unsorted']);
         // "with" / "without" an email, or an email lookup result such as "found" or "not_found".
         $email = $this->filter($request, 'email', ['with', 'without', ...array_keys(Contact::EMAIL_STATUSES)]);
+        // "decision_makers" = owners, executives, directors and managers together.
+        $role = $this->filter($request, 'role', ['decision_makers', ...array_keys(Contact::SENIORITIES)]);
 
         $contacts = Contact::query()
             ->search($this->searchTerm($request))
+            ->when($role === 'decision_makers', fn ($q) => $q->whereNotNull('seniority'))
+            ->when($role && $role !== 'decision_makers', fn ($q) => $q->where('seniority', $role))
             ->when($status, fn ($q) => $q->where('status', $status))
             ->when($category === 'unsorted', fn ($q) => $q->whereNull('classified_at'))
             ->when($category && $category !== 'unsorted', fn ($q) => $q->where('category', $category))
@@ -37,8 +41,10 @@ class ContactController extends Controller
             'statuses' => Contact::STATUSES,
             'categories' => Contact::CATEGORIES,
             'emailStatuses' => Contact::EMAIL_STATUSES,
+            'seniorities' => Contact::SENIORITIES,
+            'seniorityCounts' => Contact::whereNotNull('seniority')->selectRaw('seniority, count(*) as total')->groupBy('seniority')->pluck('total', 'seniority'),
             // Only the filters actually applied, so the form never echoes a malformed value.
-            'filters' => array_filter(['q' => $this->searchTerm($request), 'status' => $status, 'category' => $category, 'email' => $email]),
+            'filters' => array_filter(['q' => $this->searchTerm($request), 'role' => $role, 'status' => $status, 'category' => $category, 'email' => $email]),
         ]);
     }
 

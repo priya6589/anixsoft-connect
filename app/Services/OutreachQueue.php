@@ -49,12 +49,12 @@ class OutreachQueue
     }
 
     /**
-     * Queue Hunter lookups for the best qualified contacts without an email, up to the daily limit.
+     * Queue email lookups for contacts without an email, best targets first, up to the daily limit.
      */
     public function queueEmailLookups(): int
     {
         $ids = Contact::needsEmailLookup()
-            ->orderByDesc('ai_score')
+            ->bestFirst()
             ->limit($this->lookupsLeftToday())
             ->pluck('id');
 

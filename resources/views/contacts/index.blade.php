@@ -20,11 +20,24 @@
     <div class="card shadow-sm">
         <div class="card-body border-bottom">
             <form method="GET" action="{{ route('contacts.index') }}" class="row g-2">
-                <div class="col-md-4">
+                <div class="col-12 col-lg">
                     <input type="search" name="q" value="{{ $filters['q'] ?? '' }}" class="form-control"
                            placeholder="Search name, company, position, email…">
                 </div>
-                <div class="col-6 col-md-2">
+                <div class="col-6 col-md-3 col-lg-2">
+                    <select name="role" class="form-select" title="Role from the LinkedIn position">
+                        <option value="">All roles</option>
+                        <option value="decision_makers" @selected(($filters['role'] ?? null) === 'decision_makers')>
+                            Decision makers ({{ $seniorityCounts->sum() }})
+                        </option>
+                        @foreach ($seniorities as $value => $label)
+                            <option value="{{ $value }}" @selected(($filters['role'] ?? null) === $value)>
+                                {{ $label }} ({{ $seniorityCounts[$value] ?? 0 }})
+                            </option>
+                        @endforeach
+                    </select>
+                </div>
+                <div class="col-6 col-md-3 col-lg-2">
                     <select name="status" class="form-select">
                         <option value="">All statuses</option>
                         @foreach ($statuses as $value => [$label])
@@ -32,7 +45,7 @@
                         @endforeach
                     </select>
                 </div>
-                <div class="col-6 col-md-2">
+                <div class="col-6 col-md-3 col-lg-2">
                     <select name="category" class="form-select">
                         <option value="">All categories</option>
                         @foreach ($categories as $value => $label)
@@ -41,7 +54,7 @@
                         <option value="unsorted" @selected(($filters['category'] ?? null) === 'unsorted')>Not sorted</option>
                     </select>
                 </div>
-                <div class="col-6 col-md-2">
+                <div class="col-6 col-md-3 col-lg-2">
                     <select name="email" class="form-select">
                         <option value="">Any email</option>
                         <option value="with" @selected(($filters['email'] ?? null) === 'with')>Has email</option>
@@ -53,7 +66,7 @@
                         </optgroup>
                     </select>
                 </div>
-                <div class="col-md-2 d-flex gap-2">
+                <div class="col-6 col-md-3 col-lg-auto d-flex gap-2">
                     <button type="submit" class="btn btn-outline-primary flex-fill">Filter</button>
                     @if ($filters)
                         <a href="{{ route('contacts.index') }}" class="btn btn-outline-secondary" title="Clear filters">
@@ -88,8 +101,20 @@
                                     </a>
                                 @endif
                             </td>
-                            <td class="small">{{ $contact->position ?: '—' }}</td>
-                            <td class="small">{{ $contact->company ?: '—' }}</td>
+                            <td class="small">
+                                {{ $contact->position ?: '—' }}
+                                @if ($role = $contact->seniorityLabel())
+                                    <span class="badge text-bg-light border text-nowrap">{{ $role }}</span>
+                                @endif
+                            </td>
+                            <td class="small">
+                                {{ $contact->company ?: '—' }}
+                                @if ($contact->website_url)
+                                    <a href="{{ $contact->website_url }}" target="_blank" rel="noopener noreferrer" class="ms-1" title="Company website: {{ $contact->website_url }}">
+                                        <i class="bi bi-globe"></i>
+                                    </a>
+                                @endif
+                            </td>
                             <td class="small">
                                 @if ($contact->email)
                                     <a href="mailto:{{ $contact->email }}">{{ $contact->email }}</a>
@@ -102,10 +127,20 @@
                                             {{ $contact->email_status === 'company' ? 'Company' : 'Web' }} <i class="bi bi-box-arrow-up-right"></i>
                                         </a>
                                     @endif
-                                @elseif ($emailStatus = $contact->emailStatusBadge())
-                                    <span class="badge text-bg-{{ $emailStatus[1] }}">{{ $emailStatus[0] }}</span>
                                 @else
-                                    <span class="text-body-secondary">Not available</span>
+                                    @if ($emailStatus = $contact->emailStatusBadge())
+                                        <span class="badge text-bg-{{ $emailStatus[1] }}">{{ $emailStatus[0] }}</span>
+                                    @else
+                                        <span class="text-body-secondary">Not available</span>
+                                    @endif
+                                    @if ($contact->email_status !== 'opted_out')
+                                        <form method="POST" action="{{ route('contacts.find-email', $contact) }}" class="d-inline" data-busy="Searching…">
+                                            @csrf
+                                            <button type="submit" class="btn btn-sm btn-outline-primary py-0 ms-1" title="Search the internet for this person's email now">
+                                                <i class="bi bi-search me-1"></i>{{ $contact->email_checked_at ? 'Search again' : 'Find email' }}
+                                            </button>
+                                        </form>
+                                    @endif
                                 @endif
                             </td>
                             <td class="small text-nowrap" @if ($contact->ai_reason) title="{{ $contact->ai_reason }}" @endif>

@@ -90,10 +90,20 @@ class EmailDraft extends Model
     }
 
     /**
-     * Waiting for review, or failed to send and can be retried.
+     * Waiting for review, approved but not sent yet (e.g. held back by the daily limit or a
+     * queue that never ran), or failed to send and can be retried. All unsent drafts, that is.
      */
     public function canBeSent(): bool
     {
-        return in_array($this->status, [self::STATUS_DRAFT, self::STATUS_FAILED], true);
+        return in_array($this->status, self::UNSENT_STATUSES, true);
+    }
+
+    public function sendButtonLabel(): string
+    {
+        return match ($this->status) {
+            self::STATUS_FAILED => 'Retry sending',
+            self::STATUS_APPROVED => 'Send now',
+            default => 'Approve & send',
+        };
     }
 }

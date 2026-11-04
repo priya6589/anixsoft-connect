@@ -111,6 +111,61 @@ class SearchAndFilterTest extends TestCase
         $this->assertContacts(['q' => 'a', 'email' => 'with', 'status' => Contact::STATUS_QUALIFIED], ['Asha']);
     }
 
+    public function test_role_is_read_from_the_position_most_senior_first(): void
+    {
+        $expected = [
+            'Founder & CEO' => 'owner',
+            'Co-Founder at Pixel Labs' => 'owner',
+            'Cofounder' => 'owner',
+            'Business Owner' => 'owner',
+            'Proprietor, Sharma Traders' => 'owner',
+            'Managing Partner' => 'owner',
+            'Self-employed' => 'owner',
+            'CEO' => 'executive',
+            'Chief Technology Officer' => 'executive',
+            'Managing Director' => 'executive',
+            'MD | Textiles' => 'executive',
+            'President' => 'executive',
+            'Director of Engineering' => 'director',
+            'Vice President, Sales' => 'director',
+            'VP Marketing' => 'director',
+            'Head of Product' => 'director',
+            'General Manager' => 'director',
+            'Project Manager' => 'manager',
+            'Senior Product Manager' => 'manager',
+            'Product Owner' => null,
+            'Software Engineer' => null,
+            'Coordinator' => null,
+            'Student' => null,
+            '' => null,
+        ];
+
+        foreach ($expected as $position => $seniority) {
+            $this->assertSame($seniority, Contact::seniorityFor($position), $position);
+        }
+    }
+
+    public function test_role_filter_lists_decision_makers(): void
+    {
+        // From setUp: Asha is a CTO, Meena an Owner; Ravi (Talent Lead) and Karan (Designer) are neither.
+        $this->assertContacts(['role' => 'decision_makers'], ['Asha', 'Meena']);
+        $this->assertContacts(['role' => 'owner'], ['Meena']);
+        $this->assertContacts(['role' => 'executive'], ['Asha']);
+        $this->assertContacts(['role' => 'manager'], []);
+        $this->assertContacts(['role' => 'decision_makers', 'email' => 'with'], ['Asha']);
+        $this->assertContacts(['role' => 'bogus'], ['Asha', 'Ravi', 'Meena', 'Karan']);
+
+        $this->get(route('contacts.index', ['role' => 'decision_makers']))
+            ->assertSee('Decision makers (2)')
+            ->assertSee('Founder / Owner (1)')
+            ->assertSee('<option value="decision_makers" selected>', false);
+
+        // Kept up to date when the position changes (e.g. a newer LinkedIn export).
+        $this->karan->update(['position' => 'Head of Design']);
+        $this->assertSame('director', $this->karan->fresh()->seniority);
+        $this->assertContacts(['role' => 'decision_makers'], ['Asha', 'Meena', 'Karan']);
+    }
+
     public function test_unknown_or_malformed_contact_filters_are_ignored(): void
     {
         $all = ['Asha', 'Ravi', 'Meena', 'Karan'];

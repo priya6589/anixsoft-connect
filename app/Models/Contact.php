@@ -7,6 +7,7 @@ use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Database\Eloquent\Relations\HasOne;
+use Illuminate\Support\Str;
 
 class Contact extends Model
 {
@@ -52,6 +53,19 @@ class Contact extends Model
         'recruiter' => 'Recruiter / hiring',
         'partner' => 'Partner / referral',
         'not_relevant' => 'Not relevant',
+    ];
+
+    /**
+     * Seniority read from the LinkedIn position => label, most senior first. These people
+     * own a business or decide on (or can refer) freelance work: the ones to approach.
+     *
+     * @var array<string, string>
+     */
+    public const SENIORITIES = [
+        'owner' => 'Founder / Owner',
+        'executive' => 'CEO / CXO / MD',
+        'director' => 'Director / Head / VP',
+        'manager' => 'Manager',
     ];
 
     /**
@@ -113,8 +127,41 @@ class Contact extends Model
         ];
     }
 
+    protected static function booted(): void
+    {
+        // Kept in step with the position, so the role filter works for imports and edits alike.
+        static::saving(function (Contact $contact) {
+            if (! $contact->exists || $contact->isDirty('position')) {
+                $contact->seniority = self::seniorityFor($contact->position);
+            }
+        });
+    }
+
     /**
-     * @return array{total: int, with_email: int, without_email: int, imports: int, unclassified: int, qualified: int, qualified_no_email: int, drafts_pending: int}
+     * The most senior role named in a LinkedIn position, e.g. "Founder & CEO" => owner,
+     * "Director of Engineering" => director. Null for everyone else.
+     */
+    public static function seniorityFor(?string $position): ?string
+    {
+        // "Product owner" is a job title in software teams, not a business owner.
+        $position = str_replace('product owner', '', Str::lower(Str::ascii((string) $position)));
+
+        return match (true) {
+            (bool) preg_match('/\b(co-?\s?founder|founder|owner|proprietor|entrepreneur|self[- ]employed|own business|partner)\b/', $position) => 'owner',
+            (bool) preg_match('/\b(ceo|cto|coo|cfo|cmo|cio|cxo|chief|chairman|chairperson|managing director|md)\b|(?<!vice )\bpresident\b/', $position) => 'executive',
+            (bool) preg_match('/\b(director|vp|vice president|head|general manager|gm)\b/', $position) => 'director',
+            (bool) preg_match('/\bmanager\b/', $position) => 'manager',
+            default => null,
+        };
+    }
+
+    public function seniorityLabel(): ?string
+    {
+        return self::SENIORITIES[$this->seniority] ?? null;
+    }
+
+    /**
+     * @return array{total: int, with_email: int, without_email: int, imports: int, unclassified: int, qualified: int, needs_email_lookup: int, drafts_pending: int}
      */
     public static function stats(): array
     {
@@ -128,7 +175,7 @@ class Contact extends Model
             'imports' => ContactImport::count(),
             'unclassified' => self::whereNull('classified_at')->count(),
             'qualified' => self::where('status', self::STATUS_QUALIFIED)->count(),
-            'qualified_no_email' => self::needsEmailLookup()->count(),
+            'needs_email_lookup' => self::needsEmailLookup()->count(),
             'drafts_pending' => EmailDraft::where('status', EmailDraft::STATUS_DRAFT)->count(),
         ];
     }
@@ -198,13 +245,25 @@ class Contact extends Model
     }
 
     /**
-     * Qualified contacts with no email that Hunter has not looked up yet.
+     * Contacts with no email that have not been looked up yet, except those the AI
+     * sorted as not relevant (no point in emailing them).
      */
     public function scopeNeedsEmailLookup(Builder $query): Builder
     {
-        return $query->where('status', self::STATUS_QUALIFIED)
-            ->whereNull('email')
-            ->whereNull('email_checked_at');
+        return $query->whereNull('email')
+            ->whereNull('email_checked_at')
+            ->where('status', '!=', self::STATUS_NOT_RELEVANT)
+            ->where(fn (Builder $q) => $q->whereNull('category')->orWhere('category', '!=', 'not_relevant'));
+    }
+
+    /**
+     * Best outreach targets first: qualified contacts, then by AI score (unsorted last).
+     */
+    public function scopeBestFirst(Builder $query): Builder
+    {
+        return $query->orderByRaw('status = ? desc', [self::STATUS_QUALIFIED])
+            ->orderByDesc('ai_score')
+            ->orderBy('id');
     }
 
     public function scopeSearch(Builder $query, ?string $term): Builder

@@ -197,6 +197,55 @@ class AiOutreachTest extends TestCase
         $this->post(route('contacts.draft', $this->contact(['email' => null])))->assertForbidden();
     }
 
+    public function test_sending_from_a_list_page_returns_to_that_page(): void
+    {
+        $this->fakeAi();
+        $contacts = collect(range(1, 12))->map(fn () => $this->contact());
+        $last = $contacts->last();
+        $dashboardPage2 = route('dashboard', ['emails' => 2]).'#emails';
+
+        // Generate from page 2 of the dashboard list: the review page remembers it.
+        $response = $this->post(route('contacts.draft', $last), ['return_to' => $dashboardPage2]);
+        $draft = $last->emailDrafts()->sole();
+        $response->assertRedirect(route('drafts.edit', [$draft, 'return_to' => $dashboardPage2]));
+        $this->get(route('drafts.edit', [$draft, 'return_to' => $dashboardPage2]))
+            ->assertSee('name="return_to" value="'.e($dashboardPage2).'"', false)
+            ->assertSee('Back');
+
+        // Approve & send goes back to that page, not to page 1 or the next draft.
+        $this->post(route('drafts.approve', $draft), ['return_to' => $dashboardPage2])
+            ->assertRedirect($dashboardPage2)
+            ->assertSessionHas('success');
+        $this->assertSame(EmailDraft::STATUS_SENT, $draft->fresh()->status);
+
+        // Same from the Drafts list (page and filters kept); rejecting too.
+        $this->post(route('contacts.draft', $contacts->first()));
+        $other = $contacts->first()->emailDrafts()->sole();
+        // fullUrl() lists query parameters alphabetically.
+        $draftsList = route('drafts.index', ['page' => 1, 'q' => 'Test', 'status' => 'draft']);
+        $this->get(route('drafts.index', ['status' => 'draft', 'q' => 'Test', 'page' => 1]))
+            ->assertSee(e(route('drafts.edit', [$other, 'return_to' => $draftsList])), false);
+        $this->post(route('drafts.reject', $other), ['return_to' => $draftsList])->assertRedirect($draftsList);
+    }
+
+    public function test_return_to_only_accepts_pages_of_this_app(): void
+    {
+        $this->fakeAi();
+        $a = $this->contact();
+        $b = $this->contact();
+        $this->post(route('contacts.draft', $a));
+        $this->post(route('contacts.draft', $b));
+        [$draftA, $draftB] = [$a->emailDrafts()->sole(), $b->emailDrafts()->sole()];
+
+        foreach (['https://evil.test/phish', 'http://localhost.evil.test/', '//evil.test', 'javascript:alert(1)'] as $bad) {
+            $this->get(route('drafts.edit', [$draftA, 'return_to' => $bad]))->assertDontSee('evil.test')->assertSee('All drafts');
+        }
+
+        // Ignored: falls back to the next draft waiting for review.
+        $this->post(route('drafts.approve', $draftA), ['return_to' => 'https://evil.test/phish'])
+            ->assertRedirect(route('drafts.edit', $draftB));
+    }
+
     public function test_every_email_gets_the_same_greeting_and_sign_off_around_the_ai_text(): void
     {
         $this->fakeAi();
@@ -253,6 +302,26 @@ class AiOutreachTest extends TestCase
 
         // Emailed contacts can't get another email.
         $this->post(route('contacts.draft', $a))->assertForbidden();
+    }
+
+    public function test_an_approved_draft_that_was_never_sent_can_be_sent_now(): void
+    {
+        $this->fakeAi();
+        $contact = $this->contact();
+        $this->post(route('contacts.draft', $contact));
+        $draft = $contact->emailDrafts()->sole();
+        // E.g. approved on an older version that only queued it, and no queue worker ever ran.
+        $draft->update(['status' => EmailDraft::STATUS_APPROVED, 'approved_at' => now()]);
+
+        $this->get(route('drafts.edit', $draft))->assertSee('Approved but not sent yet')->assertSee('Send now');
+
+        $this->post(route('drafts.approve', $draft))->assertSessionHas('success');
+        $this->assertSame(EmailDraft::STATUS_SENT, $draft->fresh()->status);
+        $this->assertSame(Contact::STATUS_SENT, $contact->fresh()->status);
+        $this->assertCount(1, $this->sentSubjects());
+
+        // Sent drafts can't be sent twice.
+        $this->post(route('drafts.approve', $draft))->assertForbidden();
     }
 
     public function test_failed_send_is_recorded_and_can_be_retried(): void

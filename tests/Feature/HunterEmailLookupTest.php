@@ -6,6 +6,7 @@ use App\Jobs\FindContactEmail;
 use App\Models\Contact;
 use App\Models\User;
 use App\Services\ClaudeOutreachAi;
+use App\Services\CompanyWebsiteEmailFinder;
 use App\Services\HunterEmailFinder;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\Client\Factory;
@@ -29,19 +30,29 @@ class HunterEmailLookupTest extends TestCase
     }
 
     /**
-     * Fake Claude web search returning $result for every contact; returns the fake to count calls.
+     * Fake Claude web search returning $result for every contact (and $website as the
+     * company's website); returns the fake to count calls.
      *
      * @param  array{email: string, source_url: string, type: string}|null  $result
      */
-    private function fakeWebSearch(?array $result): ClaudeOutreachAi
+    private function fakeWebSearch(?array $result, ?string $website = null): ClaudeOutreachAi
     {
         config(['outreach.api_key' => 'test-key']);
 
-        $fake = new class($result) extends ClaudeOutreachAi
+        $fake = new class($result, $website) extends ClaudeOutreachAi
         {
             public int $calls = 0;
 
-            public function __construct(private ?array $result) {}
+            public int $websiteCalls = 0;
+
+            public function __construct(private ?array $result, private ?string $website) {}
+
+            public function findCompanyWebsite(Contact $contact): ?string
+            {
+                $this->websiteCalls++;
+
+                return $this->website;
+            }
 
             public function findEmail(Contact $contact): ?array
             {
@@ -210,36 +221,92 @@ class HunterEmailLookupTest extends TestCase
         $this->fakeHunter(['email' => 'a@acme.com', 'verification' => null], 202);
         Queue::fake();
 
-        (new FindContactEmail($contact->id))->handle(app(HunterEmailFinder::class), app(ClaudeOutreachAi::class));
+        (new FindContactEmail($contact->id))->handle(app(HunterEmailFinder::class), app(ClaudeOutreachAi::class), app(CompanyWebsiteEmailFinder::class));
 
         Queue::assertPushed(FindContactEmail::class, fn ($job) => $job->foundEmail === 'a@acme.com' && $job->verifyChecks === 1);
         $this->assertNull($contact->fresh()->email_checked_at);
 
         // Last allowed check gives up as "risky" and never calls the finder again.
         $this->fakeHunter(['email' => 'a@acme.com', 'verification' => null], 202);
-        (new FindContactEmail($contact->id, 'a@acme.com', 2))->handle(app(HunterEmailFinder::class), app(ClaudeOutreachAi::class));
+        (new FindContactEmail($contact->id, 'a@acme.com', 2))->handle(app(HunterEmailFinder::class), app(ClaudeOutreachAi::class), app(CompanyWebsiteEmailFinder::class));
 
         $this->assertSame('risky', $contact->fresh()->email_status);
         Http::assertNotSent(fn (Request $r) => str_contains($r->url(), 'email-finder'));
     }
 
-    public function test_only_qualified_contacts_without_email_are_looked_up_within_daily_limit(): void
+    public function test_all_contacts_without_email_are_looked_up_best_first_within_daily_limit(): void
     {
-        config(['outreach.lookup_daily_limit' => 1]);
+        config(['outreach.lookup_daily_limit' => 2]);
+        $unsorted = $this->qualified(['status' => Contact::STATUS_IMPORTED, 'ai_score' => null]);
         $best = $this->qualified(['ai_score' => 95]);
         $second = $this->qualified(['ai_score' => 70]);
         $hasEmail = $this->qualified(['ai_score' => 99, 'email' => 'known@acme.com']);
         $notRelevant = $this->qualified(['ai_score' => 99, 'status' => Contact::STATUS_NOT_RELEVANT]);
+        $sortedOut = $this->qualified(['status' => Contact::STATUS_IMPORTED, 'category' => 'not_relevant']);
         $this->fakeHunter(['email' => null]);
 
+        $this->get('/')->assertSee('3 contacts need an email');
+
+        // Qualified contacts go first, best score first.
         $this->post(route('outreach.emails'));
-
         $this->assertSame('not_found', $best->fresh()->email_status);
-        $this->assertNull($second->fresh()->email_checked_at);
-        $this->assertNull($hasEmail->fresh()->email_checked_at);
-        $this->assertNull($notRelevant->fresh()->email_checked_at);
+        $this->assertSame('not_found', $second->fresh()->email_status);
+        $this->assertNull($unsorted->fresh()->email_checked_at);
 
-        $this->post(route('outreach.emails'))->assertSessionHasErrors('ai');
+        // The next day, contacts that are not sorted yet are searched too.
+        $this->travel(1)->days();
+        $this->post(route('outreach.emails'))->assertSessionHas('success');
+        $this->assertSame('not_found', $unsorted->fresh()->email_status);
+
+        // Never: contacts that have an email or that the AI sorted out as not relevant.
+        foreach ([$hasEmail, $notRelevant, $sortedOut] as $skipped) {
+            $this->assertNull($skipped->fresh()->email_checked_at);
+        }
+
+        $this->post(route('outreach.emails'))->assertSessionHas('success', 'No contacts are waiting for an email lookup. Use "Find email" on a contact to search again.');
+    }
+
+    public function test_find_email_button_searches_one_contact_right_away_also_again(): void
+    {
+        config(['outreach.hunter_key' => null]);
+        $web = $this->fakeWebSearch(null);
+        $contact = $this->qualified(['status' => Contact::STATUS_IMPORTED]);
+
+        $this->get(route('contacts.index'))->assertSee('Find email');
+
+        $this->from(route('contacts.index', ['page' => 2]))
+            ->post(route('contacts.find-email', $contact))
+            ->assertRedirect(route('contacts.index', ['page' => 2]))
+            ->assertSessionHasErrors('ai');
+        $this->assertSame('not_found', $contact->fresh()->email_status);
+
+        // An earlier "not found" can be searched again.
+        $this->get(route('contacts.index'))->assertSee('Search again');
+        $this->fakeWebSearch(['email' => 'asha@acme.com', 'source_url' => 'https://asha.dev', 'type' => 'person']);
+        $this->post(route('contacts.find-email', $contact))->assertSessionHas('success', "Found asha@acme.com for {$contact->full_name}.");
+        $this->assertSame('asha@acme.com', $contact->fresh()->email);
+        $this->assertSame(1, $web->calls);
+
+        // Not for contacts with an email, nor for people who opted out.
+        $this->post(route('contacts.find-email', $contact))->assertForbidden();
+        $optedOut = $this->qualified(['email_status' => 'opted_out', 'email_checked_at' => now()]);
+        $this->post(route('contacts.find-email', $optedOut))->assertSessionHasErrors('ai');
+        $this->get(route('contacts.index'))->assertDontSee(route('contacts.find-email', $optedOut));
+    }
+
+    public function test_find_email_button_respects_the_daily_limit_and_needs_a_key(): void
+    {
+        config(['outreach.lookup_daily_limit' => 1]);
+        $this->fakeHunter(['email' => null]);
+        $first = $this->qualified();
+        $second = $this->qualified();
+
+        $this->post(route('contacts.find-email', $first));
+        $this->post(route('contacts.find-email', $second))->assertSessionHasErrors(['ai' => "Today's limit of 1 email lookups is reached. Try again tomorrow."]);
+        $this->assertNull($second->fresh()->email_checked_at);
+
+        config(['outreach.hunter_key' => null, 'outreach.lookup_daily_limit' => 5]);
+        $this->post(route('contacts.find-email', $second))->assertSessionHasErrors('ai');
     }
 
     public function test_needs_a_key_and_dashboard_shows_hunter_status(): void

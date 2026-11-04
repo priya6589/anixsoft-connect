@@ -30,6 +30,7 @@ Route::middleware('auth')->group(function () {
 
     Route::post('/outreach/classify', [OutreachController::class, 'classify'])->name('outreach.classify');
     Route::post('/outreach/emails', [OutreachController::class, 'findEmails'])->name('outreach.emails');
+    Route::post('/contacts/{contact}/find-email', [OutreachController::class, 'findEmail'])->name('contacts.find-email');
     Route::post('/outreach/drafts', [OutreachController::class, 'generateDrafts'])->name('outreach.drafts');
 
     Route::get('/drafts', [EmailDraftController::class, 'index'])->name('drafts.index');

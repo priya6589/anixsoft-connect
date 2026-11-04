@@ -7,7 +7,7 @@
 
     <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-4">
         <div>
-            <a href="{{ route('drafts.index') }}" class="small"><i class="bi bi-arrow-left"></i> All drafts</a>
+            <a href="{{ $returnTo ?? route('drafts.index') }}" class="small"><i class="bi bi-arrow-left"></i> {{ $returnTo ? 'Back' : 'All drafts' }}</a>
             <h1 class="h3 mb-0 mt-1">Review email</h1>
         </div>
         <span class="badge fs-6 text-bg-{{ $draft->statusColor() }}">{{ $draft->statusLabel() }}</span>
@@ -60,6 +60,9 @@
                     @if ($draft->isEditable())
                         <form method="POST" action="{{ route('drafts.update', $draft) }}" id="draft-form">
                             @csrf
+                            @if ($returnTo)
+                                <input type="hidden" name="return_to" value="{{ $returnTo }}">
+                            @endif
                             <div class="mb-3">
                                 <label for="subject" class="form-label fw-semibold">Subject</label>
                                 <input type="text" name="subject" id="subject" value="{{ old('subject', $draft->subject) }}"
@@ -82,11 +85,14 @@
                             @if ($draft->canBeSent())
                                 <button type="submit" form="draft-form" formaction="{{ route('drafts.approve', $draft) }}" class="btn btn-success">
                                     <i class="bi bi-send-check me-1"></i>
-                                    {{ $draft->status === \App\Models\EmailDraft::STATUS_FAILED ? 'Retry sending' : 'Approve & send' }}
+                                    {{ $draft->sendButtonLabel() }}
                                 </button>
                             @endif
                             <form method="POST" action="{{ route('contacts.draft', $contact) }}" data-busy="Writing…">
                                 @csrf
+                                @if ($returnTo)
+                                    <input type="hidden" name="return_to" value="{{ $returnTo }}">
+                                @endif
                                 <button type="submit" class="btn btn-outline-primary" title="Ask Claude for a new version">
                                     <i class="bi bi-arrow-repeat me-1"></i> Regenerate
                                 </button>
@@ -96,6 +102,9 @@
                             </button>
                             <form method="POST" action="{{ route('drafts.reject', $draft) }}" class="ms-auto">
                                 @csrf
+                                @if ($returnTo)
+                                    <input type="hidden" name="return_to" value="{{ $returnTo }}">
+                                @endif
                                 <button type="submit" class="btn btn-outline-danger">
                                     <i class="bi bi-x-circle me-1"></i> Reject
                                 </button>
@@ -103,11 +112,11 @@
                         </div>
                         <div class="form-text">
                             @if ($draft->status === \App\Models\EmailDraft::STATUS_APPROVED && $sendsLeftToday > 0)
-                                <i class="bi bi-hourglass-split me-1"></i> Approved and in the sending queue. It goes out within seconds while
-                                <code>php artisan queue:work</code> is running. If it stays here, start the worker.
+                                <i class="bi bi-exclamation-circle me-1"></i> Approved but not sent yet.
+                                Click <strong>Send now</strong> to send it to {{ $contact->email }} right away.
                             @elseif ($draft->status === \App\Models\EmailDraft::STATUS_APPROVED)
-                                Approved. Today's limit of {{ config('outreach.daily_limit') }} emails is reached, so it goes out tomorrow at 10:00.
-                                You can still edit, regenerate or reject it.
+                                Approved. Today's limit of {{ config('outreach.daily_limit') }} emails is reached, so it goes out tomorrow at 10:00 AM
+                                (or click <strong>Send now</strong> tomorrow). You can still edit, regenerate or reject it.
                             @else
                                 <strong>Approve &amp; send</strong> sends the text exactly as shown above, including your edits, to {{ $contact->email }}.
                             @endif

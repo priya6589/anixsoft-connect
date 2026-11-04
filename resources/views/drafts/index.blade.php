@@ -40,7 +40,7 @@
 
         <div class="list-group list-group-flush">
             @forelse ($drafts as $draft)
-                <a href="{{ route('drafts.edit', $draft) }}" class="list-group-item list-group-item-action py-3">
+                <a href="{{ route('drafts.edit', [$draft, 'return_to' => request()->fullUrl()]) }}" class="list-group-item list-group-item-action py-3">
                     <div class="d-flex justify-content-between gap-2">
                         <div class="text-truncate">
                             <span class="fw-semibold">{{ $draft->contact->full_name }}</span>
