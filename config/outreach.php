@@ -63,7 +63,7 @@ return [
 
     'hunter_key' => env('HUNTER_API_KEY'),
 
-    'lookup_daily_limit' => (int) env('OUTREACH_LOOKUP_DAILY_LIMIT', 30),
+    'lookup_daily_limit' => (int) env('OUTREACH_LOOKUP_DAILY_LIMIT', 100),
 
     /*
     |--------------------------------------------------------------------------

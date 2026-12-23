@@ -329,6 +329,79 @@ class HunterEmailLookupTest extends TestCase
         $this->get('/')->assertOk()->assertSee('lookups left today');
     }
 
+    public function test_one_click_lookup_lists_todays_contacts_best_first_without_queueing(): void
+    {
+        config(['outreach.lookup_daily_limit' => 2]);
+        $this->qualified(['ai_score' => 60]);
+        $best = $this->qualified(['ai_score' => 95, 'company' => 'Best Co']);
+        $second = $this->qualified(['ai_score' => 70]);
+        $this->qualified(['ai_score' => 99, 'email' => 'known@acme.com']);
+        $this->qualified(['ai_score' => 99, 'email_status' => 'not_found', 'email_checked_at' => now()->subDay()]);
+
+        $this->get('/')->assertSee('data-email-lookup', false)->assertSee('email-lookup-modal');
+
+        $this->postJson(route('outreach.emails'))
+            ->assertOk()
+            ->assertJson(['error' => null, 'limit' => 2])
+            ->assertJsonCount(2, 'contacts')
+            ->assertJsonPath('contacts.0.url', route('contacts.find-email', $best))
+            ->assertJsonPath('contacts.0.name', $best->full_name)
+            ->assertJsonPath('contacts.0.company', 'Best Co')
+            ->assertJsonPath('contacts.1.url', route('contacts.find-email', $second));
+
+        // Only listed: nothing is searched (the test queue would run lookups right away).
+        $this->assertNull($best->fresh()->email_checked_at);
+        $this->assertNull($second->fresh()->email_checked_at);
+
+        // Each contact is then searched right away and the result saved.
+        $this->fakeHunter(['email' => 'asha@acme.com', 'verification' => ['status' => 'valid']]);
+        $this->postJson(route('contacts.find-email', $best))
+            ->assertExactJson(['status' => 'found', 'message' => "Found asha@acme.com for {$best->full_name}.", 'email' => 'asha@acme.com']);
+        $this->assertSame('asha@acme.com', $best->fresh()->email);
+
+        $this->fakeHunter(['email' => null]);
+        $this->postJson(route('contacts.find-email', $second))->assertJson(['status' => 'not_found', 'email' => null]);
+        $this->assertSame('not_found', $second->fresh()->email_status);
+
+        // Today's limit is used up: the list is empty and further searches stop.
+        $this->postJson(route('outreach.emails'))
+            ->assertJson(['error' => "Today's limit of 2 email lookups is reached. Try again tomorrow."])
+            ->assertJsonCount(0, 'contacts');
+        $this->postJson(route('contacts.find-email', $this->qualified()))->assertJson(['status' => 'stop']);
+    }
+
+    public function test_one_click_lookup_reports_skips_errors_and_missing_keys(): void
+    {
+        $optedOut = $this->qualified(['email_status' => 'opted_out', 'email_checked_at' => now()]);
+        $this->postJson(route('contacts.find-email', $optedOut))->assertJson(['status' => 'skipped']);
+        $this->postJson(route('contacts.find-email', $this->qualified(['email' => 'a@b.com'])))->assertForbidden();
+
+        $this->fakeHunter(500);
+        $this->postJson(route('contacts.find-email', $this->qualified()))->assertJson(['status' => 'error']);
+
+        config(['outreach.hunter_key' => null]);
+        $this->postJson(route('outreach.emails'))->assertJsonPath('error', 'Add ANTHROPIC_API_KEY (web search) or HUNTER_API_KEY to the .env file to find missing emails.');
+        $this->postJson(route('contacts.find-email', $this->qualified()))->assertJson(['status' => 'stop']);
+    }
+
+    public function test_hunter_out_of_credits_falls_back_to_web_search(): void
+    {
+        $first = $this->qualified();
+        $second = $this->qualified();
+        $this->fakeHunter(429);
+        $this->fakeWebSearch(['email' => 'asha@acme.com', 'source_url' => 'https://acme.com/team', 'type' => 'person']);
+
+        $this->post(route('contacts.find-email', $first))->assertSessionHas('success');
+        $this->assertSame('asha@acme.com', $first->fresh()->email);
+
+        // Hunter is skipped for a while instead of failing on every contact.
+        $web = $this->fakeWebSearch(null);
+        $this->post(route('contacts.find-email', $second))->assertSessionHasErrors('ai');
+        Http::assertSentCount(1);
+        $this->assertSame(1, $web->calls);
+        $this->assertSame('not_found', $second->fresh()->email_status);
+    }
+
     public function test_contacts_list_shows_lookup_results(): void
     {
         $this->qualified(['email' => 'found@acme.com', 'email_source' => 'hunter', 'email_status' => 'valid']);

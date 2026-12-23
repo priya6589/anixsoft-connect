@@ -18,6 +18,8 @@ class HunterEmailFinder
 {
     private const BASE_URL = 'https://api.hunter.io/v2/';
 
+    private const RATE_LIMITED_KEY = 'hunter.rate_limited';
+
     public function isConfigured(): bool
     {
         return filled(config('outreach.hunter_key'));
@@ -28,6 +30,11 @@ class HunterEmailFinder
      */
     public function find(Contact $contact): ?array
     {
+        // Out of credits or rate limited: skip Hunter for an hour, the web search takes over.
+        if (Cache::has(self::RATE_LIMITED_KEY)) {
+            return null;
+        }
+
         $name = $contact->first_name && $contact->last_name
             ? ['first_name' => $contact->first_name, 'last_name' => $contact->last_name]
             : ['full_name' => $contact->full_name];
@@ -42,6 +49,12 @@ class HunterEmailFinder
         }
 
         if ($response->status() === 404) {
+            return null;
+        }
+
+        if ($response->status() === 429) {
+            Cache::put(self::RATE_LIMITED_KEY, true, now()->addHour());
+
             return null;
         }
 
@@ -64,7 +77,7 @@ class HunterEmailFinder
 
         return match ($response->status()) {
             202 => null,
-            222 => 'unknown',
+            222, 429 => 'unknown',
             451 => 'opted_out',
             default => $response->throw()->json('data.status', 'unknown'),
         };
