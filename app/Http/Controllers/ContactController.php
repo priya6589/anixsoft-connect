@@ -17,7 +17,8 @@ class ContactController extends Controller
         $status = $this->filter($request, 'status', array_keys(Contact::STATUSES));
         $category = $this->filter($request, 'category', [...array_keys(Contact::CATEGORIES), 'unsorted']);
         // "with" / "without" an email, or an email lookup result such as "found" or "not_found".
-        $email = $this->filter($request, 'email', ['with', 'without', ...array_keys(Contact::EMAIL_STATUSES)]);
+        // "sent" = emailed at least once, "unsent" = has an email but nothing sent yet.
+        $email = $this->filter($request, 'email', ['with', 'without', 'sent', 'unsent', ...array_keys(Contact::EMAIL_STATUSES)]);
         // "decision_makers" = owners, executives, directors and managers together.
         $role = $this->filter($request, 'role', ['decision_makers', ...array_keys(Contact::SENIORITIES)]);
 
@@ -30,6 +31,8 @@ class ContactController extends Controller
             ->when($category && $category !== 'unsorted', fn ($q) => $q->where('category', $category))
             ->when($email === 'with', fn ($q) => $q->whereNotNull('email'))
             ->when($email === 'without', fn ($q) => $q->whereNull('email'))
+            ->when($email === 'sent', fn ($q) => $q->emailSent())
+            ->when($email === 'unsent', fn ($q) => $q->whereNotNull('email')->emailSent(false))
             ->when($email && isset(Contact::EMAIL_STATUSES[$email]), fn ($q) => $q->where('email_status', $email))
             ->latest('id')
             ->paginate(25)

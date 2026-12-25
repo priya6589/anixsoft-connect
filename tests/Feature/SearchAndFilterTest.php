@@ -207,6 +207,31 @@ class SearchAndFilterTest extends TestCase
             ->assertSee(route('contacts.index', ['email' => 'without']), false);
     }
 
+    public function test_sent_and_not_sent_yet_cards_filter_contacts(): void
+    {
+        // Ravi was emailed; Karan replied after being emailed; Asha has only an unsent draft.
+        $this->draft($this->ravi, 'Hi Ravi', EmailDraft::STATUS_SENT);
+        $this->draft($this->karan, 'Old try', EmailDraft::STATUS_FAILED);
+        $this->draft($this->karan, 'Hi Karan', EmailDraft::STATUS_SENT);
+        $this->karan->update(['status' => Contact::STATUS_REPLIED]);
+        $this->draft($this->asha, 'Hi Asha', EmailDraft::STATUS_DRAFT);
+
+        $this->assertContacts(['email' => 'sent'], ['Ravi', 'Karan']);
+        $this->assertContacts(['email' => 'unsent'], ['Asha']); // Meena has no email
+        $this->assertContacts(['email' => 'sent', 'q' => 'ravi'], ['Ravi']);
+
+        $this->assertSame(2, Contact::stats()['emails_sent']);
+        $this->assertSame(1, Contact::stats()['emails_unsent']);
+
+        $this->get(route('contacts.index', ['email' => 'unsent']))
+            ->assertSee(route('contacts.index', ['email' => 'sent']), false)
+            ->assertSee('Emails sent')
+            ->assertSee('Not sent yet')
+            ->assertSee('<option value="unsent" selected', false);
+
+        $this->get(route('dashboard'))->assertOk()->assertSee(route('contacts.index', ['email' => 'unsent']), false);
+    }
+
     private function draft(Contact $contact, string $subject, string $status): EmailDraft
     {
         return $contact->emailDrafts()->create(['subject' => $subject, 'body' => 'Hello', 'status' => $status]);

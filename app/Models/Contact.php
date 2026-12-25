@@ -161,7 +161,7 @@ class Contact extends Model
     }
 
     /**
-     * @return array{total: int, with_email: int, without_email: int, imports: int, unclassified: int, qualified: int, needs_email_lookup: int, drafts_pending: int}
+     * @return array{total: int, with_email: int, without_email: int, emails_sent: int, emails_unsent: int, imports: int, unclassified: int, qualified: int, needs_email_lookup: int, drafts_pending: int}
      */
     public static function stats(): array
     {
@@ -172,6 +172,8 @@ class Contact extends Model
             'total' => $total,
             'with_email' => $withEmail,
             'without_email' => $total - $withEmail,
+            'emails_sent' => self::emailSent()->count(),
+            'emails_unsent' => self::whereNotNull('email')->emailSent(false)->count(),
             'imports' => ContactImport::count(),
             'unclassified' => self::whereNull('classified_at')->count(),
             'qualified' => self::where('status', self::STATUS_QUALIFIED)->count(),
@@ -254,6 +256,17 @@ class Contact extends Model
             ->whereNull('email_checked_at')
             ->where('status', '!=', self::STATUS_NOT_RELEVANT)
             ->where(fn (Builder $q) => $q->whereNull('category')->orWhere('category', '!=', 'not_relevant'));
+    }
+
+    /**
+     * Contacts that were emailed at least once (also those who replied since), or with
+     * $sent = false those that never were.
+     */
+    public function scopeEmailSent(Builder $query, bool $sent = true): Builder
+    {
+        $wasSent = fn (Builder $q) => $q->where('status', EmailDraft::STATUS_SENT);
+
+        return $sent ? $query->whereHas('emailDrafts', $wasSent) : $query->whereDoesntHave('emailDrafts', $wasSent);
     }
 
     /**

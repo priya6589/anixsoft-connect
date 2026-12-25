@@ -59,6 +59,10 @@
                         <option value="">Any email</option>
                         <option value="with" @selected(($filters['email'] ?? null) === 'with')>Has email</option>
                         <option value="without" @selected(($filters['email'] ?? null) === 'without')>No email</option>
+                        <optgroup label="Outreach">
+                            <option value="sent" @selected(($filters['email'] ?? null) === 'sent')>Email sent</option>
+                            <option value="unsent" @selected(($filters['email'] ?? null) === 'unsent')>Not sent yet</option>
+                        </optgroup>
                         <optgroup label="Email lookup">
                             @foreach ($emailStatuses as $value => [$label])
                                 <option value="{{ $value }}" @selected(($filters['email'] ?? null) === $value)>{{ $label }}</option>
