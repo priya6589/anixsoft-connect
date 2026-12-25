@@ -76,7 +76,12 @@
     <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/js/bootstrap.bundle.min.js"></script>
     <script>
         // Slow actions (Claude writing an email): show progress and block double clicks.
-        document.querySelectorAll('form[data-busy]').forEach((form) => form.addEventListener('submit', () => {
+        // data-confirm asks first (e.g. sending an email straight from the contacts list).
+        document.querySelectorAll('form[data-busy]').forEach((form) => form.addEventListener('submit', (event) => {
+            if (form.dataset.confirm && !window.confirm(form.dataset.confirm)) {
+                event.preventDefault();
+                return;
+            }
             const button = form.querySelector('[type=submit]');
             button.disabled = true;
             button.innerHTML = '<span class="spinner-border spinner-border-sm me-1"></span> ' + form.dataset.busy;

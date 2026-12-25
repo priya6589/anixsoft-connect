@@ -161,7 +161,7 @@ class Contact extends Model
     }
 
     /**
-     * @return array{total: int, with_email: int, without_email: int, emails_sent: int, emails_unsent: int, imports: int, unclassified: int, qualified: int, needs_email_lookup: int, drafts_pending: int}
+     * @return array{total: int, with_email: int, without_email: int, emails_sent: int, drafts_unsent: int, imports: int, unclassified: int, qualified: int, needs_email_lookup: int, drafts_pending: int}
      */
     public static function stats(): array
     {
@@ -173,7 +173,7 @@ class Contact extends Model
             'with_email' => $withEmail,
             'without_email' => $total - $withEmail,
             'emails_sent' => self::emailSent()->count(),
-            'emails_unsent' => self::whereNotNull('email')->emailSent(false)->count(),
+            'drafts_unsent' => self::hasUnsentDraft()->count(),
             'imports' => ContactImport::count(),
             'unclassified' => self::whereNull('classified_at')->count(),
             'qualified' => self::where('status', self::STATUS_QUALIFIED)->count(),
@@ -195,6 +195,14 @@ class Contact extends Model
     public function latestDraft(): HasOne
     {
         return $this->hasOne(EmailDraft::class)->latestOfMany();
+    }
+
+    /**
+     * The newest draft that was not sent yet (waiting for review, approved or failed).
+     */
+    public function unsentDraft(): HasOne
+    {
+        return $this->hasOne(EmailDraft::class)->ofMany(['id' => 'max'], fn ($q) => $q->whereIn('status', EmailDraft::UNSENT_STATUSES));
     }
 
     /**
@@ -259,14 +267,19 @@ class Contact extends Model
     }
 
     /**
-     * Contacts that were emailed at least once (also those who replied since), or with
-     * $sent = false those that never were.
+     * Contacts that were emailed at least once (also those who replied since).
      */
-    public function scopeEmailSent(Builder $query, bool $sent = true): Builder
+    public function scopeEmailSent(Builder $query): Builder
     {
-        $wasSent = fn (Builder $q) => $q->where('status', EmailDraft::STATUS_SENT);
+        return $query->whereHas('emailDrafts', fn (Builder $q) => $q->where('status', EmailDraft::STATUS_SENT));
+    }
 
-        return $sent ? $query->whereHas('emailDrafts', $wasSent) : $query->whereDoesntHave('emailDrafts', $wasSent);
+    /**
+     * Contacts with a written email that is ready to send (waiting for review, approved or failed).
+     */
+    public function scopeHasUnsentDraft(Builder $query): Builder
+    {
+        return $query->whereHas('emailDrafts', fn (Builder $q) => $q->whereIn('status', EmailDraft::UNSENT_STATUSES));
     }
 
     /**

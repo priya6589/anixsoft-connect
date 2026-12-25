@@ -207,29 +207,57 @@ class SearchAndFilterTest extends TestCase
             ->assertSee(route('contacts.index', ['email' => 'without']), false);
     }
 
-    public function test_sent_and_not_sent_yet_cards_filter_contacts(): void
+    public function test_sent_and_drafts_cards_filter_contacts(): void
     {
-        // Ravi was emailed; Karan replied after being emailed; Asha has only an unsent draft.
+        // Ravi was emailed; Karan replied after being emailed; Asha has an email written, not sent.
         $this->draft($this->ravi, 'Hi Ravi', EmailDraft::STATUS_SENT);
-        $this->draft($this->karan, 'Old try', EmailDraft::STATUS_FAILED);
+        $this->draft($this->karan, 'Old try', EmailDraft::STATUS_REJECTED);
         $this->draft($this->karan, 'Hi Karan', EmailDraft::STATUS_SENT);
         $this->karan->update(['status' => Contact::STATUS_REPLIED]);
         $this->draft($this->asha, 'Hi Asha', EmailDraft::STATUS_DRAFT);
 
         $this->assertContacts(['email' => 'sent'], ['Ravi', 'Karan']);
-        $this->assertContacts(['email' => 'unsent'], ['Asha']); // Meena has no email
+        $this->assertContacts(['email' => 'drafts'], ['Asha']);
         $this->assertContacts(['email' => 'sent', 'q' => 'ravi'], ['Ravi']);
 
         $this->assertSame(2, Contact::stats()['emails_sent']);
-        $this->assertSame(1, Contact::stats()['emails_unsent']);
+        $this->assertSame(1, Contact::stats()['drafts_unsent']);
 
-        $this->get(route('contacts.index', ['email' => 'unsent']))
+        $this->get(route('contacts.index', ['email' => 'drafts']))
             ->assertSee(route('contacts.index', ['email' => 'sent']), false)
             ->assertSee('Emails sent')
-            ->assertSee('Not sent yet')
-            ->assertSee('<option value="unsent" selected', false);
+            ->assertSee('Drafts')
+            ->assertDontSee('Not sent yet')
+            ->assertSee('<option value="drafts" selected', false);
 
-        $this->get(route('dashboard'))->assertOk()->assertSee(route('contacts.index', ['email' => 'unsent']), false);
+        $this->get(route('dashboard'))->assertOk()->assertSee(route('contacts.index', ['email' => 'drafts']), false);
+    }
+
+    public function test_contacts_ready_to_send_come_first_with_a_send_button(): void
+    {
+        // Karan is the newest contact, Asha the oldest: without a draft Karan would be listed first.
+        $failed = $this->draft($this->asha, 'Hi Asha', EmailDraft::STATUS_FAILED);
+        $this->draft($this->ravi, 'Hi Ravi', EmailDraft::STATUS_SENT);
+
+        $list = $this->get(route('contacts.index'))->assertOk();
+        $list->assertSeeInOrder(['Asha ', 'Karan ', 'Ravi '], false);
+        $list->assertSee(route('drafts.approve', $failed), false)
+            ->assertSee('Retry sending')
+            ->assertSee(route('drafts.edit', [$failed, 'return_to' => route('contacts.index')]), false);
+
+        // A fresh draft says "Send"; sent emails get no button.
+        $fresh = $this->draft($this->karan, 'Hi Karan', EmailDraft::STATUS_DRAFT);
+        $this->get(route('contacts.index'))
+            ->assertSee(route('drafts.approve', $fresh), false)
+            ->assertSee('data-confirm="Send this email to karan_m@pixel.test now?', false)
+            ->assertDontSee(route('drafts.approve', $this->ravi->emailDrafts()->first()), false);
+
+        // Sending from the list goes back to the same list page.
+        $page = route('contacts.index', ['email' => 'drafts']);
+        $this->post(route('drafts.approve', $fresh), ['return_to' => $page])
+            ->assertRedirect($page)
+            ->assertSessionHas('success', 'Sent to karan_m@pixel.test.');
+        $this->assertSame(EmailDraft::STATUS_SENT, $fresh->fresh()->status);
     }
 
     private function draft(Contact $contact, string $subject, string $status): EmailDraft

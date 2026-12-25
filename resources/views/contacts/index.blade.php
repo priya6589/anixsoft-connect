@@ -61,7 +61,7 @@
                         <option value="without" @selected(($filters['email'] ?? null) === 'without')>No email</option>
                         <optgroup label="Outreach">
                             <option value="sent" @selected(($filters['email'] ?? null) === 'sent')>Email sent</option>
-                            <option value="unsent" @selected(($filters['email'] ?? null) === 'unsent')>Not sent yet</option>
+                            <option value="drafts" @selected(($filters['email'] ?? null) === 'drafts')>Draft ready</option>
                         </optgroup>
                         <optgroup label="Email lookup">
                             @foreach ($emailStatuses as $value => [$label])
@@ -157,6 +157,21 @@
                             </td>
                             <td>
                                 <span class="badge text-bg-{{ $contact->statusColor() }}">{{ $contact->statusLabel() }}</span>
+                                @if ($draft = $contact->unsentDraft)
+                                    <div class="d-flex gap-1 mt-1">
+                                        <form method="POST" action="{{ route('drafts.approve', $draft) }}" data-busy="Sending…"
+                                              data-confirm="Send this email to {{ $contact->email }} now? Click Review first to read it.">
+                                            @csrf
+                                            <input type="hidden" name="return_to" value="{{ request()->fullUrl() }}">
+                                            <button type="submit" class="btn btn-sm btn-success py-0 text-nowrap" title="Subject: {{ $draft->subject }}">
+                                                <i class="bi bi-send me-1"></i>{{ $draft->status === \App\Models\EmailDraft::STATUS_DRAFT ? 'Send' : $draft->sendButtonLabel() }}
+                                            </button>
+                                        </form>
+                                        <a href="{{ route('drafts.edit', [$draft, 'return_to' => request()->fullUrl()]) }}" class="btn btn-sm btn-outline-secondary py-0" title="Read or edit the email first">
+                                            Review
+                                        </a>
+                                    </div>
+                                @endif
                             </td>
                             <td class="small text-nowrap">{{ $contact->connected_on?->format('d M Y') ?? '—' }}</td>
                         </tr>
